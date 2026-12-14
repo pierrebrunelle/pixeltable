@@ -543,10 +543,10 @@ Pixeltable lets you create multi-modal datasets and evolve them:
 
 
 <details>
-<summary><b>Example 1: scoring images in bulk</b></summary>
+<summary><b>Example 1: using a custom model to identify image samples and create a Pytorch dataset</b></summary>
 
 We're scoring a collection of photos with our own PyTorch model and turning the best photos into a training set.
-There's no service here: a script loads the photos and queries the table. The steps:
+The steps:
 - Create a table that scores each photo with the model, through a user-defined function
 - Use the CLI to create the table in the db
 - In a script, load the photos, select the best ones and turn them into a PyTorch dataset
@@ -599,20 +599,35 @@ In a script, we load the photos from a CSV file, select the best ones and turn t
   no tables: `pxt schema update` did that in Step 2.
 - The CSV's `image` column fills the table's `image` column. By default, an unreadable image fails the whole insert;
   with `on_error='ignore'`, Pixeltable inserts the row without a score and records the error message.
-- `good` is a query, not a copy: it reads the stored scores.
+- `good_images` is a query that retrieves images that scored about 0.8, converted to grayscale and resized to 224x224.
 - `to_pytorch_dataset()` caches the selected rows on disk and returns a PyTorch `IterableDataset`, so a `DataLoader`
   reads them without running the query again.
 
 Run this script from the folder with `photos.py`:
 
 ```python
+import torch
 from photos import Photos, TableModel
+from torch.utils.data import DataLoader
 
 TableModel.bind_all('photos')
 # photos.csv lists image URLs, such as s3:// URLs; Pixeltable fetches and scores each image
 Photos.insert('photos.csv', source_format='csv')
-good = Photos.where(Photos.quality > 0.8)
-dataset = good.select(image=Photos.image.resize((224, 224))).to_pytorch_dataset()
+good_images = Photos.where(Photos.quality > 0.8).select(image=Photos.image.convert('RGB').resize((224, 224)))
+dataset = good_images.to_pytorch_dataset()
+
+# simplified training loop example
+loader = DataLoader(dataset, batch_size=64)
+net = torch.load('/models/net.pt', weights_only=False).train()  # the network to train
+optimizer = torch.optim.AdamW(net.parameters(), lr=1e-4)
+for epoch in range(10):
+    for batch in loader:
+        images = batch['image']  # a float tensor of shape (N, 3, 224, 224), with N <= 64
+        loss = net(images)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+torch.save(net, '/models/net.pt')
 ```
 
 After you retrain the model, `Photos.recompute_columns('quality')` scores every photo again.
