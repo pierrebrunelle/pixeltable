@@ -113,7 +113,7 @@ that ties together the data schema, custom logic, and services.
 <summary><b>Example 1: indexing a video database</b></summary>
 
 We're creating a serving system for an application that allows users to upload videos and
-search them via text or image similarity.  The steps:
+search them with text queries, which match both the transcript and the video frames. The steps:
 - Create a table to store user videos and do audio extraction and transcription on them
 - Add materialized views on top of that table for a) sentence splitting and indexing and b) frame extraction and
   indexing
@@ -205,40 +205,287 @@ api.add_insert_route(Videos, path='/videos', uploadfile_inputs=[Videos.video], o
 app = FastAPI()
 app.include_router(api)
 
-# GET /search?query=... merges the 5 closest sentences and the 5 closest frames, most similar first
+# GET /search?query=... returns the 5 closest sentences and the 5 closest frames
 @app.get('/search')
-def search_text(query: str) -> list[dict]:
+def search_text(query: str) -> dict[str, list[dict]]:
     s_sim = Sentences.text.similarity(string=query)
     # this query returns Sentences.id, which is the 'id' column of the 'Videos' base table
     sentences = Sentences.order_by(s_sim, asc=False).limit(5).select(Sentences.id, sim=s_sim).collect()
     f_sim = Frames.frame.similarity(string=query)
     frames = Frames.order_by(f_sim, asc=False).limit(5).select(Frames.id, sim=f_sim).collect()
-    return sorted(list(sentences) + list(frames), key=lambda row: row['sim'], reverse=True)
+    # CLIP scores text against text higher than text against images: a merged list would rank all sentences first
+    return {'sentences': list(sentences), 'frames': list(frames)}
 ```
 
 ### Step 4: Create the table structures and start the service
 
 You need Python 3.11 or later and the `ffmpeg` command-line tool, which Whisper uses to read audio. Whisper and CLIP
-run locally, so there's no API key to set. From the folder with `app.py`, run:
+run locally, so there's no API key to set. From the folder with `video_app.py`, run:
 
 ```bash
 pip install -U 'pixeltable[serve]' openai-whisper transformers spacy
-python -m spacy download en_core_web_sm   # string_splitter() splits sentences with this model
-pxt init                                  # makes this folder a project
-pxt schema update app.py my_app           # creates the table, the two views and their indexes
+python -m spacy download en_core_web_sm     # string_splitter() splits sentences with this model
+pxt init                                    # makes this folder a project
+pxt schema update video_app.py video_app    # creates the table, the two views and their indexes
 ```
 
 Then start the service. Replace `PORT` with the printed port and `talk.mp4` with your video:
 
 ```bash
-pxt service update app.py my_app    # starts the service and prints its URL
+pxt service update video_app.py video_app    # starts the service and prints its URL
 curl -F video=@talk.mp4 http://127.0.0.1:PORT/videos
 # {"id": "...", "job_url": "http://127.0.0.1:PORT/_pxt/jobs/..."}
 curl 'http://127.0.0.1:PORT/search?query=pricing'
-# [{"id": "...", "sim": ...}, ...]
+# {"sentences": [{"id": "...", "sim": ...}, ...], "frames": [{"id": "...", "sim": ...}, ...]}
 ```
 
 The upload returns before the transcription is done. Run `curl` on the `job_url` to see the job's status.
+
+Complete source file: [video_app.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/video_app.py)
+
+</details>
+
+<details>
+<summary><b>Example 2: indexing a PDF library</b></summary>
+
+We're creating a serving system for an application that allows users to upload PDFs and search them with text
+queries, which match both the sentences and the page images. The steps:
+- Create a table to store user documents, with views on top of it for a) sentence splitting and indexing and b) page
+  rendering and indexing
+- Add a service with endpoints for document upload and search
+- Use the CLI to create physical tables in the db and start the service
+
+### Step 1: Split PDFs into sentences and pages
+
+**Views over documents**
+- When inserting a row into the `Documents` table, you only pass in the PDF. The table needs no computed columns,
+  because `document_splitter()` reads PDFs directly.
+- `Chunks` has one row per sentence, with its page number
+- `Pages` has one row per page, rendered as an image
+- As with videos, Pixeltable keeps both views and their embedding indexes in sync with the `Documents` table.
+- CLIP finds pages by their figures, photos and layout, not by their text. `Chunks` makes the text searchable.
+- `pxt.Document` columns also accept HTML, Markdown, Office and text files. This example accepts only PDFs, because
+  `document_splitter()` renders page images only for PDFs: any other format fails the insert.
+
+```python
+import pixeltable as pxt
+from pixeltable.functions.document import document_splitter
+from pixeltable.functions.huggingface import clip
+from pixeltable.functions.uuid import uuid7
+
+TableModel = pxt.model_base()
+
+class Documents(TableModel, name='documents'):
+    # an auto-generated id as primary key
+    id = pxt.Column(value=uuid7(), primary_key=True)
+
+    # input column
+    doc: pxt.Document
+
+
+# CLIP embeds text and images in one vector space, so a text query finds pages too
+clip_embed = clip.using(model_id='openai/clip-vit-base-patch32')
+
+class Chunks(
+    TableModel,
+    name='chunks',
+    base=Documents,
+    # CLIP reads only the first 77 tokens of a text, so the chunks are sentences
+    iterator=document_splitter(Documents.doc, separators='page,sentence', metadata='page'),
+):
+    # document_splitter() adds the columns 'text' and 'page'
+
+    # we're adding an embedding index on the 'text' column
+    __indexes__ = [pxt.EmbeddingIndex(text, embedding=clip_embed)]
+
+
+class Pages(
+    TableModel,
+    name='pages',
+    base=Documents,
+    iterator=document_splitter(Documents.doc, separators='page', elements=['image'], metadata='page'),
+):
+    # with elements=['image'], document_splitter() adds the columns 'image' and 'page'
+
+    # we're adding an embedding index on the 'image' column
+    __indexes__ = [pxt.EmbeddingIndex(image, embedding=clip_embed)]
+```
+
+### Step 2: Serve uploads and search
+
+**Generated routes** The routes are the same as for videos. Page numbers in the search results start at 0.
+
+```python
+from fastapi import FastAPI
+from pixeltable.serving import FastAPIRouter
+
+api = FastAPIRouter()
+
+# POST /documents stores the upload and returns a job URL; Pixeltable computes the rest in the background
+api.add_insert_route(
+    Documents, path='/documents', uploadfile_inputs=[Documents.doc], outputs=[Documents.id], background=True
+)
+
+app = FastAPI()
+app.include_router(api)
+
+# GET /search?query=... returns the 5 closest sentences and the 5 closest pages
+@app.get('/search')
+def search_text(query: str) -> dict[str, list[dict]]:
+    c_sim = Chunks.text.similarity(string=query)
+    sentences = Chunks.order_by(c_sim, asc=False).limit(5).select(Chunks.id, Chunks.page, sim=c_sim).collect()
+    p_sim = Pages.image.similarity(string=query)
+    pages = Pages.order_by(p_sim, asc=False).limit(5).select(Pages.id, Pages.page, sim=p_sim).collect()
+    # CLIP scores text against text higher than text against images: a merged list would rank all sentences first
+    return {'sentences': list(sentences), 'pages': list(pages)}
+```
+
+### Step 3: Create the table structures and start the service
+
+You need Python 3.11 or later. CLIP runs locally, so there's no API key to set. From the folder with `pdf_app.py`,
+run:
+
+```bash
+pip install -U 'pixeltable[serve]' torch transformers spacy
+python -m spacy download en_core_web_sm     # document_splitter() splits sentences with this model
+pxt init                                    # makes this folder a project
+pxt schema update pdf_app.py pdf_app        # creates the table, the two views and their indexes
+```
+
+Then start the service. Replace `PORT` with the printed port and `report.pdf` with your PDF:
+
+```bash
+pxt service update pdf_app.py pdf_app    # starts the service and prints its URL
+curl -F doc=@report.pdf http://127.0.0.1:PORT/documents
+# {"id": "...", "job_url": "http://127.0.0.1:PORT/_pxt/jobs/..."}
+curl 'http://127.0.0.1:PORT/search?query=revenue'
+# {"sentences": [{"id": "...", "page": ..., "sim": ...}, ...], "pages": [{"id": "...", "page": ..., "sim": ...}, ...]}
+```
+
+The upload returns before Pixeltable has split and indexed the PDF. Run `curl` on the `job_url` to see the job's status.
+
+Complete source file: [pdf_app.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/pdf_app.py)
+
+</details>
+
+<details>
+<summary><b>Example 3: indexing an image collection</b></summary>
+
+We're creating a serving system for an application that allows users to upload images and search them with text
+queries, including queries for small details. The steps:
+- Create a table to store user images, caption them and index them
+- Add a view on top of that table that splits each image into tiles and indexes them
+- Add a service with endpoints for image upload and search
+- Use the CLI to create physical tables in the db and start the service
+
+### Step 1: Caption and index images
+
+**Model inference and an index on the table**
+- When inserting a row into the `Images` table, you only pass in the image.
+- Pixeltable then runs the BLIP captioning model on it and stores the caption in the row.
+- The embedding index is on the table itself rather than on a view.
+
+```python
+import pixeltable as pxt
+from pixeltable.functions.huggingface import clip, image_captioning
+from pixeltable.functions.uuid import uuid7
+
+TableModel = pxt.model_base()
+
+# CLIP embeds text and images in one vector space, so a text query finds images
+clip_embed = clip.using(model_id='openai/clip-vit-base-patch32')
+
+class Images(TableModel, name='images'):
+    # an auto-generated id as primary key
+    id = pxt.Column(value=uuid7(), primary_key=True)
+
+    # input column
+    image: pxt.Image
+
+    # output column
+    caption = image_captioning(image, model_id='Salesforce/blip-image-captioning-base')
+
+    # we're adding an embedding index on the 'image' column
+    __indexes__ = [pxt.EmbeddingIndex(image, embedding=clip_embed)]
+```
+
+### Step 2: Index tiles
+
+**Tiles for small details**
+- `Tiles` has one row per 512x512 tile of each image, with 64 pixels of overlap between tiles.
+- CLIP sees every image at 224x224 pixels, so a small object in a large photo disappears. In a tile, it stays visible.
+- Pixeltable doesn't store the tiles: it crops a tile from its image when a query needs one.
+
+```python
+from pixeltable.functions.image import tile_iterator
+
+class Tiles(
+    TableModel,
+    name='tiles',
+    base=Images,
+    iterator=tile_iterator(Images.image, tile_size=(512, 512), overlap=(64, 64)),
+):
+    # tile_iterator() adds the columns 'tile', 'tile_coord' and 'tile_box'
+
+    # we're adding an embedding index on the 'tile' column
+    __indexes__ = [pxt.EmbeddingIndex(tile, embedding=clip_embed)]
+```
+
+### Step 3: Serve uploads and search
+
+**Generated routes** The routes are the same as for videos, except that the search route merges the two lists: both
+score the query against images.
+
+```python
+from fastapi import FastAPI
+from pixeltable.serving import FastAPIRouter
+
+api = FastAPIRouter()
+
+# POST /images stores the upload and returns a job URL; Pixeltable computes the rest in the background
+api.add_insert_route(Images, path='/images', uploadfile_inputs=[Images.image], outputs=[Images.id], background=True)
+
+app = FastAPI()
+app.include_router(api)
+
+# GET /search?query=... merges the 5 closest images and the 5 closest tiles, most similar first
+@app.get('/search')
+def search_text(query: str) -> list[dict]:
+    i_sim = Images.image.similarity(string=query)
+    images = Images.order_by(i_sim, asc=False).limit(5).select(Images.id, Images.caption, sim=i_sim).collect()
+    t_sim = Tiles.tile.similarity(string=query)
+    # Tiles.caption is the 'caption' column of the 'Images' base table
+    tiles = (
+        Tiles.order_by(t_sim, asc=False).limit(5).select(Tiles.id, Tiles.caption, Tiles.tile_box, sim=t_sim).collect()
+    )
+    # both lists score text against images, so their similarities are comparable
+    return sorted(list(images) + list(tiles), key=lambda row: row['sim'], reverse=True)
+```
+
+### Step 4: Create the table structures and start the service
+
+You need Python 3.11 or later. BLIP and CLIP run locally, so there's no API key to set. From the folder with
+`image_app.py`, run:
+
+```bash
+pip install -U 'pixeltable[serve]' torch transformers
+pxt init                                    # makes this folder a project
+pxt schema update image_app.py image_app    # creates the table, the view and their indexes
+```
+
+Then start the service. Replace `PORT` with the printed port and `photo.jpg` with your image:
+
+```bash
+pxt service update image_app.py image_app    # starts the service and prints its URL
+curl -F image=@photo.jpg http://127.0.0.1:PORT/images
+# {"id": "...", "job_url": "http://127.0.0.1:PORT/_pxt/jobs/..."}
+curl 'http://127.0.0.1:PORT/search?query=bicycle'
+# [{"id": "...", "caption": "...", "sim": ...}, ...]
+```
+
+The upload returns before Pixeltable has captioned the image and indexed its tiles. Run `curl` on the `job_url` to see the job's status.
+
+Complete source file: [image_app.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/image_app.py)
 
 </details>
 
@@ -259,13 +506,18 @@ infrastructure pieces. Generating that code is easy, but making sure it actually
 orchestrate all steps in an optimal manner, with maximal overlap and pipelining.
 
 
-## ML example: scoring images in bulk
+## ML examples
 
-**Scripts and notebooks** Pixeltable tables also work without a service. Here, a script scores photos with your own
-PyTorch model in batches of 32 and turns the best photos into a PyTorch training set.
+Pixeltable lets you create multi-modal datasets and evolve them:
+- add more derived data (eg, image transformations)
+- run custom models against each sample
+- create filtered subsets (eg, samples scoring above some threshold)
+- evaluate each sample based on custom criteria
+- materialize them as Pytorch datasets for training
+
 
 <details>
-<summary><b>Show the code</b></summary>
+<summary><b>Example 1: scoring images in bulk</b></summary>
 
 ```python
 # photos.py
