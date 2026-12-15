@@ -100,8 +100,8 @@
     to SQLAlchemy.
 
 
-- **Native Typescript SDK**
-  - Pixeltable's Typescript SDK offers the full functionality of the Python SDK, also with class-based schemas.
+- **Native TypeScript SDK**
+  - Pixeltable's TypeScript SDK offers the full functionality of the Python SDK, also with class-based schemas.
 
 
 ## Gen AI application example: indexing a video database
