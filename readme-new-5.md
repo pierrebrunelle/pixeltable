@@ -5,6 +5,9 @@
 
 # Pixeltable: a database and orchestration system for generative AI and ML
 
+```bash
+pip install -U 'pixeltable[serve]'
+```
 
 [**Quickstart**](https://docs.pixeltable.com/overview/quick-start) |
 [**Documentation**](https://docs.pixeltable.com/) |
@@ -23,13 +26,15 @@
 ## What can I do with Pixeltable
 
 - **Backends for generative AI apps**
-  - chat with your videos and documents, agents with tools and memory, AI image and
+  - [chat with your videos and documents](https://docs.pixeltable.com/use-cases/multimodal-backend),
+    [agents with tools and memory](https://docs.pixeltable.com/use-cases/agentic-workflows), AI image and
     video generation, structured data from PDFs and scans, each served over HTTP from one Python file
 
 
 - **Dataset curation and evals for ML**
   - model and prompt evals with LLM judges, golden sets from production traces,
-    synthetic fine-tuning data, versioned training sets for PyTorch
+    synthetic fine-tuning data,
+    [versioned training sets for PyTorch](https://docs.pixeltable.com/use-cases/media-processing)
 
 ## What is Pixeltable
 
@@ -80,11 +85,13 @@
 
 
 - **AI-optimal developer experience**
+  - the [Pixeltable skill](https://github.com/pixeltable/pixeltable-skill) teaches coding agents such as Claude Code,
+    Codex and Cursor to write Pixeltable apps
   - Pixeltable's [type safety](https://docs.pixeltable.com/platform/type-system) provides guardrails that prevent the
     most common operational failures
   - low-latency [CLI](https://docs.pixeltable.com/platform/cli) for fast
     [agentic iteration](https://docs.pixeltable.com/overview/building-pixeltable-with-llms)
-  - all [UDFs/UDAs](https://docs.pixeltable.com/platform/udfs-in-pixeltable)
+  - all [UDFs/UDAs](https://docs.pixeltable.com/platform/udfs-in-pixeltable) are
     [discoverable via the CLI](https://docs.pixeltable.com/platform/cli#functions)
   
 
@@ -515,6 +522,10 @@ Complete source file: [image_app.py](https://github.com/pixeltable/pixeltable/bl
 
 </details>
 
+[HTTP serving](https://docs.pixeltable.com/howto/deployment/serving) covers routes for insert, compute, update, delete
+and query, and calls from TypeScript. For larger applications, browse
+[complete apps](https://github.com/pierrebrunelle/awesome-pixeltable-apps).
+
 ## Why use Pixeltable to build Gen AI application services
 
 - **A minimal stack to own**
@@ -541,6 +552,7 @@ Pixeltable lets you build multimodal datasets and curate them for training and e
 - **Curate**: filter on model scores and metadata, find near-duplicates with embedding search, draw stratified samples
 - **Evaluate** models: store predictions next to the ground truth, compute per-sample and aggregate metrics such as mAP
 - **Freeze** a training set as a snapshot, or export it as a PyTorch dataset or to COCO, Parquet or FiftyOne
+- **Incrementally add new samples** to a dataset: computed columns are automatically updated.
 
 
 <details>
@@ -679,7 +691,7 @@ out of hand.
 - **Easy data sharing within a team**
   - A Pixeltable table comprises all structured/tabular data, all unstructured/media data, and, crucially, all of the
 metadata needed to make sense of a data set. It can be shared with anyone on your team by turning it into a hosted
-table in Pixeltable Cloud (available in the free tier; sign up here).
+table in Pixeltable Cloud (available in the free tier; [sign up here](https://docs.pixeltable.com/cloud)).
 
   - The alternative, a gzipped archive of a CSV plus a bunch of media/text files plus a script to reassemble everything
 into a working system, is messy and error-prone.
@@ -712,6 +724,10 @@ storing and indexing table data and creating serving endpoints.
   - An example would be a UDF that makes a deposit to a user's bank account. This is best handled by a workflow system
   such as Temporal.
 
+[Why Pixeltable](https://docs.pixeltable.com/overview/pixeltable) goes into the trade-offs. If you use Pinecone,
+Postgres, LangGraph or Airflow today, [Migrate to Pixeltable](https://docs.pixeltable.com/howto/coming-from) shows how
+the same work looks in Pixeltable.
+
 ## FAQ
 
 <details>
@@ -727,8 +743,9 @@ between any two databases. `pxt.io` imports SQL query results, CSV, Parquet and 
 <summary>Where is my data stored?</summary>
 
 Locally, the first `pxt` command starts a background process with Pixeltable's own PostgreSQL. Media files go to local
-disk or to your own S3, GCS or Azure bucket. Media columns also accept URLs, such as `s3://` URLs: Pixeltable keeps the
-reference and downloads the file into a local cache when it needs it.
+disk or to [your own S3, GCS or Azure bucket](https://docs.pixeltable.com/integrations/cloud-storage). Media columns
+also accept URLs, such as `s3://` URLs: Pixeltable keeps the reference and downloads the file into a local cache when
+it needs it.
 [How it works](https://docs.pixeltable.com/overview/how-it-works#the-catalog)
 
 </details>
