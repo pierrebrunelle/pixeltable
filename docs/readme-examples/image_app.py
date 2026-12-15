@@ -5,13 +5,12 @@ from pixeltable.functions.image import tile_iterator
 from pixeltable.functions.uuid import uuid7
 from pixeltable.serving import FastAPIRouter
 
-TableModel = pxt.model_base()
-
-
 # Step 1: Caption and index images
 
 # CLIP embeds text and images in one vector space, so a text query finds images
 clip_embed = clip.using(model_id='openai/clip-vit-base-patch32')
+
+TableModel = pxt.model_base()
 
 
 class Images(TableModel, name='images'):
@@ -35,10 +34,9 @@ class Tiles(
     TableModel,
     name='tiles',
     base=Images,
+    # tile_iterator() adds the columns Tiles.tile, Tiles.tile_coord, and Tiles.tile_box
     iterator=tile_iterator(Images.image, tile_size=(512, 512), overlap=(64, 64)),
 ):
-    # tile_iterator() adds the columns 'tile', 'tile_coord' and 'tile_box'
-
     # we're adding an embedding index on the 'tile' column
     __indexes__ = [pxt.EmbeddingIndex(tile, embedding=clip_embed)]
 

@@ -27,11 +27,10 @@ class Chunks(
     TableModel,
     name='chunks',
     base=Documents,
-    # CLIP reads only the first 77 tokens of a text, so the chunks are sentences
+    # document_splitter() adds the columns Chunks.text and Chunks.page;
+    # we want to split on sentences because CLIP reads only the first 77 tokens of a text
     iterator=document_splitter(Documents.doc, separators='page,sentence', metadata='page'),
 ):
-    # document_splitter() adds the columns 'text' and 'page'
-
     # we're adding an embedding index on the 'text' column
     __indexes__ = [pxt.EmbeddingIndex(text, embedding=clip_embed)]
 
@@ -40,10 +39,9 @@ class Pages(
     TableModel,
     name='pages',
     base=Documents,
+    # with elements=['image'], document_splitter() adds the columns Pages.image and Pages.page
     iterator=document_splitter(Documents.doc, separators='page', elements=['image'], metadata='page'),
 ):
-    # with elements=['image'], document_splitter() adds the columns 'image' and 'page'
-
     # we're adding an embedding index on the 'image' column
     __indexes__ = [pxt.EmbeddingIndex(image, embedding=clip_embed)]
 
@@ -65,6 +63,7 @@ app.include_router(api)
 @app.get('/search')
 def search_text(query: str) -> dict[str, list[dict]]:
     c_sim = Chunks.text.similarity(string=query)
+    # this query returns Chunks.id, which is the 'id' column of the Documents table (the base of Chunks)
     sentences = Chunks.order_by(c_sim, asc=False).limit(5).select(Chunks.id, Chunks.page, sim=c_sim).collect()
     p_sim = Pages.image.similarity(string=query)
     pages = Pages.order_by(p_sim, asc=False).limit(5).select(Pages.id, Pages.page, sim=p_sim).collect()

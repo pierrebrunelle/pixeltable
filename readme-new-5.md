@@ -3,7 +3,7 @@
   <img alt="Pixeltable" src="https://raw.githubusercontent.com/pixeltable/pixeltable/main/docs/_hero/logo-light.svg" width="40%">
 </picture>
 
-# Pixeltable: a database and orchestration system for generative and physical AI
+# Pixeltable: a database and orchestration system for generative AI and ML
 
 
 [**Quickstart**](https://docs.pixeltable.com/overview/quick-start) |
@@ -534,28 +534,30 @@ orchestrate all steps in an optimal manner, with maximal overlap and pipelining.
 
 ## ML examples
 
-Pixeltable lets you create multi-modal datasets and evolve them:
-- add more derived data (eg, image transformations)
-- run custom models against each sample
-- create filtered subsets (eg, samples scoring above some threshold)
-- evaluate each sample based on custom criteria
-- materialize them as Pytorch datasets for training
+Pixeltable lets you build multimodal datasets and curate them for training and evals:
+- **Ingest** samples from CSV, Parquet, pandas or Hugging Face datasets, with media referenced by URL or path
+- **Preprocess** in computed columns: resize and crop images, extract video frames and audio, chunk documents
+- **Pre-label** with models: classifiers, object detectors, segmentation and captioning models, LLMs and VLMs
+- **Curate**: filter on model scores and metadata, find near-duplicates with embedding search, draw stratified samples
+- **Evaluate** models: store predictions next to the ground truth, compute per-sample and aggregate metrics such as mAP
+- **Freeze** a training set as a snapshot, or export it as a PyTorch dataset or to COCO, Parquet or FiftyOne
 
 
 <details>
 <summary><b>Example 1: using a custom model to identify image samples and create a Pytorch dataset</b></summary>
 
-We're scoring a collection of photos with our own PyTorch model and turning the best photos into a training set.
+We're scoring a collection of labeled photos with our own PyTorch model and training a classifier on the best ones.
 The steps:
 - Create a table that scores each photo with the model, through a user-defined function
 - Use the CLI to create the table in the db
-- In a script, load the photos, select the best ones and turn them into a PyTorch dataset
+- In a script, load the photos and their labels
+- In a second script, select the best photos and train a classifier on them
 
 ### Step 1: Score photos with your own model
 
-We create a table `Photos` with a computed column that scores each photo with our own model:
+We create a table `Photos` for labeled photos, with a computed column that scores each photo with our own model:
 - `rate_quality()` is a user-defined function (UDF) that runs your model on batches of 32 images.
-- When inserting a row into the `Photos` table, you only pass in the image.
+- When inserting a row into the `Photos` table, you pass in the image and its label.
 - Pixeltable then converts the image to RGB, resizes it to 224x224 pixels, scores it with `rate_quality()` and stores
   the score in the row.
 
@@ -577,6 +579,7 @@ def rate_quality(images: Batch[PIL.Image.Image]) -> Batch[float]:
 TableModel = pxt.model_base()
 class Photos(TableModel, name='photos'):
     image: pxt.Image
+    label: pxt.Int  # class index
     quality = rate_quality(image.convert('RGB').resize((224, 224)))
 ```
 
@@ -592,45 +595,74 @@ pxt init                              # makes this folder a project
 pxt schema update photos.py photos    # creates the table
 ```
 
-### Step 3: Load photos and export the best ones
+### Step 3: Load the photos
 
-In a script, we load the photos from a CSV file, select the best ones and turn them into a PyTorch dataset:
+In a script, we load the photos and their labels from a CSV file:
 - `TableModel.bind_all('photos')` connects each class in `photos.py` to its table in the `photos` directory. It creates
   no tables: `pxt schema update` did that in Step 2.
-- The CSV's `image` column fills the table's `image` column. By default, an unreadable image fails the whole insert;
-  with `on_error='ignore'`, Pixeltable inserts the row without a score and records the error message.
-- `good_images` is a query that retrieves images that scored about 0.8, converted to grayscale and resized to 224x224.
-- `to_pytorch_dataset()` caches the selected rows on disk and returns a PyTorch `IterableDataset`, so a `DataLoader`
-  reads them without running the query again.
+- The CSV's `image` and `label` columns fill the table's columns of the same names. By default, an unreadable image
+  fails the whole insert; with `on_error='ignore'`, Pixeltable inserts the row without a score and records the error
+  message.
+- Each run inserts the rows of `photos.csv` again, so run this script only once.
 
 Run this script from the folder with `photos.py`:
 
 ```python
+# load_photos.py
+from photos import Photos, TableModel
+
+TableModel.bind_all('photos')
+# photos.csv has the columns image (an image URL, such as an s3:// URL) and label (an integer from 0 to 9)
+Photos.insert('photos.csv', source_format='csv')
+```
+
+### Step 4: Train a classifier on the best photos
+
+In a second script, we select the best photos and fine-tune a pretrained ResNet-18 on their labels:
+- `good_images` is a query that retrieves the label and image of each photo that scored above 0.8. It converts the
+  image to RGB and resizes it to 224x224, the input size of ResNet-18.
+- `to_pytorch_dataset()` caches the selected rows on disk and returns a PyTorch `IterableDataset`, so the `DataLoader`
+  reads them in each epoch without running the query again.
+
+Run this script from the folder with `photos.py`:
+
+```python
+# train_classifier.py
 import torch
+import torchvision
 from photos import Photos, TableModel
 from torch.utils.data import DataLoader
 
+NUM_CLASSES = 10
+
 TableModel.bind_all('photos')
-# photos.csv lists image URLs, such as s3:// URLs; Pixeltable fetches and scores each image
-Photos.insert('photos.csv', source_format='csv')
-good_images = Photos.where(Photos.quality > 0.8).select(image=Photos.image.convert('RGB').resize((224, 224)))
+good_images = Photos.where(Photos.quality > 0.8).select(
+    Photos.label, image=Photos.image.convert('RGB').resize((224, 224))
+)
 dataset = good_images.to_pytorch_dataset()
 
 # simplified training loop example
-loader = DataLoader(dataset, batch_size=64)
-net = torch.load('/models/net.pt', weights_only=False).train()  # the network to train
+net = torchvision.models.resnet18(weights='DEFAULT')
+net.fc = torch.nn.Linear(net.fc.in_features, NUM_CLASSES)
 optimizer = torch.optim.AdamW(net.parameters(), lr=1e-4)
+loader = DataLoader(dataset, batch_size=64)
 for epoch in range(10):
     for batch in loader:
-        images = batch['image']  # a float tensor of shape (N, 3, 224, 224), with N <= 64
-        loss = net(images)
+        images, labels = batch['image'], batch['label']  # shapes (N, 3, 224, 224) and (N,), with N <= 64
+        loss = torch.nn.functional.cross_entropy(net(images), labels)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
-torch.save(net, '/models/net.pt')
+torch.save(net.state_dict(), 'classifier.pt')
 ```
 
-After you retrain the model, `Photos.recompute_columns('quality')` scores every photo again.
+After you retrain the quality model, `Photos.recompute_columns('quality')` scores every photo again, and the next run
+of `train_classifier.py` trains on the new selection.
+
+Complete source files:
+[photos.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/photos.py),
+[load_photos.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/load_photos.py),
+[train_classifier.py](https://github.com/pixeltable/pixeltable/blob/main/docs/readme-examples/train_classifier.py)
 
 </details>
 

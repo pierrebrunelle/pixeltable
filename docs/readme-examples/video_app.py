@@ -40,17 +40,15 @@ class Sentences(
     TableModel,
     name='sentences',
     base=Videos,
+    # string_splitter() adds a column named Sentences.text
     iterator=string_splitter(Videos.transcript.text, separators='sentence'),
 ):
-    # string_splitter() adds a column named 'text'
-
     # we're adding an embedding index on the 'text' column
     __indexes__ = [pxt.EmbeddingIndex(text, embedding=clip_embed)]
 
 
+# frame_iterator() adds columns Frames.frame and Frames.frame_attrs
 class Frames(TableModel, name='frames', base=Videos, iterator=frame_iterator(Videos.video, fps=1)):
-    # frame_iterator() adds a column named frame
-
     # we're adding an embedding index on the 'frame' column
     __indexes__ = [pxt.EmbeddingIndex(frame, embedding=clip_embed)]
 
@@ -70,7 +68,7 @@ app.include_router(api)
 @app.get('/search')
 def search_text(query: str) -> dict[str, list[dict]]:
     s_sim = Sentences.text.similarity(string=query)
-    # this query returns Sentences.id, which is the 'id' column of the 'Videos' base table
+    # this query returns Sentences.id, which is the 'id' column of the Videos table (the base of Sentences)
     sentences = Sentences.order_by(s_sim, asc=False).limit(5).select(Sentences.id, sim=s_sim).collect()
     f_sim = Frames.frame.similarity(string=query)
     frames = Frames.order_by(f_sim, asc=False).limit(5).select(Frames.id, sim=f_sim).collect()
