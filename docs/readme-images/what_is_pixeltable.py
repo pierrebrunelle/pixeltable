@@ -1,4 +1,4 @@
-"""Write what-is-pixeltable-{light,dark}.svg: four points about Pixeltable, each keyed by number to the code it explains.
+"""Write what-is-pixeltable-{light,dark}.svg: four points about Pixeltable, each keyed by number to its code.
 
 The images share the look of the README hero in docs/_hero (plate, app.py card, amber accent, code colors) and, like it,
 use system font stacks: an SVG in an <img> tag cannot load web fonts. Lines are wrapped with Arial's metrics plus slack,
@@ -180,7 +180,6 @@ def render(theme: str) -> str:
     card_h = HEADER_H + CODE_TOP + len(lines) * CODE_LINE + CODE_TOP
     longest = max(sum(len(p) for p, _ in ln) for ln in lines)
     assert GUTTER + longest * CODE_CHAR + 16 <= card_w, 'code does not fit the card'
-
 
     # points on the left, centered on the card
     text_x = PAD + CHIP + CHIP_GAP
