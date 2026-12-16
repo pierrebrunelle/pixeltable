@@ -83,6 +83,10 @@ Built-in iterators cover [document chunking](https://docs.pixeltable.com/sdk/lat
 
 ### Native Python SDK (in preview)
 
+```bash
+pip install -U 'pixeltable[serve]'
+```
+
 [Tables are Python classes](https://docs.pixeltable.com/platform/cli#the-file), as in SQLAlchemy and Pydantic, and
 [queries](https://docs.pixeltable.com/tutorials/queries-and-expressions) are Python expressions, as in SQLAlchemy.
 
