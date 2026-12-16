@@ -1,21 +1,19 @@
-"""Write what-is-pixeltable-{light,dark}.svg: four points about Pixeltable, with arrows to a code example.
+"""Write what-is-pixeltable-{light,dark}.svg: four points about Pixeltable, each keyed by number to the code it explains.
 
-The SVGs draw all text as glyph outlines: an SVG in an <img> tag cannot load web fonts, and system fonts differ
-between platforms.
-Requires fonttools and pygments, and the DejaVu and Liberation fonts in /usr/share/fonts.
+The images share the look of the README hero in docs/_hero (plate, app.py card, amber accent, code colors) and, like it,
+use system font stacks: an SVG in an <img> tag cannot load web fonts. Lines are wrapped with Arial's metrics plus slack,
+so the wider system sans faces still fit.
+Requires fonttools and pygments, and Arial (on macOS, in /System/Library/Fonts/Supplemental).
 """
 
-import math
-from dataclasses import dataclass
+from html import escape
 from pathlib import Path
 
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 from pygments.lexers import PythonLexer
 from pygments.token import Token, _TokenType
 
-# for illustration only: real code defines summarize() before the class; this order keeps the arrows apart
+# for illustration only: real code defines summarize() before the class; this order keeps the markers apart
 CODE = """\
 import pixeltable as pxt
 
@@ -31,7 +29,7 @@ def summarize(video: pxt.Video) -> str:
     return my_model.summarize(video)
 """
 
-# (title, text, 0-based first and last line of the arrow's target in CODE)
+# (title, text, 0-based first and last line of the point's code in CODE)
 POINTS = [
     (
         'Multi-user, transactional database management system',
@@ -59,68 +57,56 @@ POINTS = [
     ),
 ]
 
-# GitHub's light and dark colors for page text and code
+# the hero's themes (docs/_hero/build-readme-images.mjs); each image carries its own background
 THEMES = {
     'light': {
-        'title': '#1f2328',
-        'text': '#59636e',
-        'code_bg': '#f6f8fa',
-        'code': '#1f2328',
-        'accent': '#0969da',
-        'keyword': '#cf222e',
-        'entity': '#8250df',
-        'string': '#0a3069',
-        'constant': '#0550ae',
-        'variable': '#953800',
-        'comment': '#59636e',
+        'bg': '#fafaf9', 'card': '#ffffff', 'muted': '#f4f4f3', 'fg': '#070000', 'dim': '#595959',
+        'border': '#e0e0e0', 'accent': '#d97706', 'chip': '#b45309', 'on_accent': '#ffffff', 'tint': 0.09,
+        'code': {'plain': '#070000', 'comment': '#008000', 'str': '#a31515', 'kw': '#af00db', 'fn': '#795e26',
+                 'type': '#267f99', 'num': '#098658'},
     },
     'dark': {
-        'title': '#f0f6fc',
-        'text': '#9198a1',
-        'code_bg': '#151b23',
-        'code': '#f0f6fc',
-        'accent': '#4493f8',
-        'keyword': '#ff7b72',
-        'entity': '#d2a8ff',
-        'string': '#a5d6ff',
-        'constant': '#79c0ff',
-        'variable': '#ffa657',
-        'comment': '#9198a1',
+        'bg': '#070807', 'card': '#0e110e', 'muted': '#171b17', 'fg': '#f2f2f2', 'dim': '#a6a6a6',
+        'border': '#383838', 'accent': '#f1ae03', 'chip': '#f1ae03', 'on_accent': '#020704', 'tint': 0.1,
+        'code': {'plain': '#f2f2f2', 'comment': '#6a9955', 'str': '#ce9178', 'kw': '#c586c0', 'fn': '#dcdcaa',
+                 'type': '#4ec9b0', 'num': '#b5cea8'},
     },
 }
 
-CODE_SIZE = 13.0
-CODE_LINE = 20.0
-CODE_PAD = 16.0
+SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"
+MONO = "ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace"
+
+W = 900.0
+PAD = 28.0  # plate padding
+GAP = 32.0  # between the points and the code card
+LEFT_W = 348.0
+CHIP = 20.0  # number chip size
+CHIP_GAP = 12.0  # chip to text
+
 TITLE_SIZE = 14.5
+TITLE_LINE = 20.0
 TEXT_SIZE = 13.5
-TEXT_LINE = 19.0
-LEFT_WIDTH = 320.0
-POINT_GAP = 14.0
-# width of the README column on github.com
-WIDTH = 838.0
+TEXT_LINE = 20.0
+POINT_GAP = 26.0
+
+CODE_SIZE = 12.5
+CODE_LINE = 23.0
+CODE_CHAR = 0.602 * CODE_SIZE  # Menlo and SF Mono advance; Consolas is narrower
+HEADER_H = 40.0
+CODE_TOP = 16.0  # header to first line, and last line to card bottom
+GUTTER = 44.0  # chips sit in the gutter, left of the code
 
 
-class Font:
-    def __init__(self, path: str, key: str) -> None:
-        self.font = TTFont(path)
-        self.key = key
-        self.glyphs = self.font.getGlyphSet()
-        self.cmap = self.font.getBestCmap()
-        self.upm = self.font['head'].unitsPerEm
-        self.hmtx = self.font['hmtx']
-
-    def advance(self, ch: str, size: float) -> float:
-        return self.hmtx[self.cmap[ord(ch)]][0] * size / self.upm
+class Metrics:
+    def __init__(self, path: str) -> None:
+        font = TTFont(path)
+        self.cmap = font.getBestCmap()
+        self.hmtx = font['hmtx']
+        self.upm = font['head'].unitsPerEm
 
     def width(self, text: str, size: float) -> float:
-        return sum(self.advance(ch, size) for ch in text)
-
-    def outline(self, ch: str, size: float) -> str:
-        pen = SVGPathPen(self.glyphs, ntos=lambda v: f'{v:.2f}'.rstrip('0').rstrip('.'))
-        scale = size / self.upm
-        self.glyphs[self.cmap[ord(ch)]].draw(TransformPen(pen, (scale, 0, 0, -scale, 0, 0)))
-        return pen.getCommands()
+        # 6% slack covers Segoe UI and San Francisco, which run wider than Arial
+        return 1.06 * size * sum(self.hmtx[self.cmap.get(ord(c), self.cmap[ord('n')])][0] for c in text) / self.upm
 
     def wrap(self, text: str, size: float, width: float) -> list[str]:
         lines = ['']
@@ -133,144 +119,128 @@ class Font:
         return lines
 
 
-MONO = Font('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', 'm')
-SANS = Font('/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', 's')
-SANS_BOLD = Font('/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf', 'b')
+ARIAL = Metrics('/System/Library/Fonts/Supplemental/Arial.ttf')
+ARIAL_BOLD = Metrics('/System/Library/Fonts/Supplemental/Arial Bold.ttf')
 
 
-@dataclass
-class Canvas:
-    defs: dict[str, str]
-    body: list[str]
-
-    def text(self, font: Font, text: str, x: float, baseline: float, size: float, color: str) -> float:
-        """Draw text with its left end at x; return the x after its last glyph."""
-        for ch in text:
-            if ch != ' ':
-                glyph_id = f'{font.key}{size:g}-{ord(ch)}'.replace('.', '_')
-                if glyph_id not in self.defs:
-                    self.defs[glyph_id] = f'<path id="{glyph_id}" d="{font.outline(ch, size)}"/>'
-                self.body.append(f'<use href="#{glyph_id}" x="{x:.2f}" y="{baseline:.2f}" fill="{color}"/>')
-            x += font.advance(ch, size)
-        return x
-
-
-def token_color(ttype: _TokenType, colors: dict[str, str]) -> str:
-    if ttype in Token.Keyword.Constant or ttype in Token.Literal.Number or ttype in Token.Name.Builtin:
-        return colors['constant']
+def token_kind(ttype: _TokenType, nxt: str) -> str:
     if ttype in Token.Keyword or ttype in Token.Operator.Word:
-        return colors['keyword']
-    if ttype in Token.Name.Function or ttype in Token.Name.Class or ttype in Token.Name.Decorator:
-        return colors['entity']
+        return 'kw'
+    if ttype in Token.Name.Class or ttype in Token.Name.Builtin:
+        return 'type'
+    if ttype in Token.Name.Function or ttype in Token.Name.Decorator:
+        return 'fn'
     if ttype in Token.Literal.String:
-        return colors['string']
+        return 'str'
+    if ttype in Token.Literal.Number:
+        return 'num'
     if ttype in Token.Comment:
-        return colors['comment']
-    return colors['code']
+        return 'comment'
+    # a call such as summarize(video) colors like a function name
+    if ttype in Token.Name and nxt == '(':
+        return 'fn'
+    return 'plain'
 
 
-def colored_tokens(colors: dict[str, str]) -> list[list[tuple[str, str]]]:
-    """Split CODE into lines of (text, color), colored as on GitHub: a keyword argument name gets the variable color,
-    and a decorator line the entity color.
-    """
-    tokens = [(ttype, value) for ttype, value in PythonLexer().get_tokens(CODE) if value != '']
+def code_lines() -> list[list[tuple[str, str]]]:
+    tokens = [(t, v) for t, v in PythonLexer().get_tokens(CODE) if v != '']
     lines: list[list[tuple[str, str]]] = [[]]
-    depth = 0
     for i, (ttype, value) in enumerate(tokens):
-        if value in '([{':
-            depth += 1
-        elif value in ')]}':
-            depth -= 1
-        color = token_color(ttype, colors)
-        following = next((v for _, v in tokens[i + 1 :] if v.strip() != ''), '')
-        if ttype in Token.Name and depth > 0 and following == '=':
-            color = colors['variable']
+        kind = token_kind(ttype, tokens[i + 1][1] if i + 1 < len(tokens) else '')
         for j, part in enumerate(value.split('\n')):
             if j > 0:
                 lines.append([])
-            if part != '':
-                lines[-1].append((part, color))
-    code_lines = CODE.splitlines()
-    for i, line in enumerate(code_lines):
-        if line.lstrip().startswith('@'):
-            lines[i] = [(text, colors['entity']) for text, _ in lines[i]]
-    return lines[: len(code_lines)]
+            if part:
+                lines[-1].append((part, kind))
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def text(x: float, y: float, body: str, size: float, fill: str, weight: int = 400, font: str = SANS,
+         anchor: str = 'start') -> str:
+    return (f'<text x="{x:.1f}" y="{y:.1f}" font-family="{font}" font-size="{size}" font-weight="{weight}" '
+            f'fill="{fill}" text-anchor="{anchor}">{body}</text>')
+
+
+def chip(cx: float, cy: float, n: int, c: dict) -> str:
+    h = CHIP / 2
+    return (f'<rect x="{cx - h:.1f}" y="{cy - h:.1f}" width="{CHIP}" height="{CHIP}" rx="6" fill="{c["chip"]}"/>'
+            + text(cx, cy + 4.3, str(n), 12, c['on_accent'], 700, anchor='middle'))
 
 
 def render(theme: str) -> str:
-    colors = THEMES[theme]
-    canvas = Canvas(defs={}, body=[])
-    code_lines = CODE.splitlines()
-    char_width = MONO.advance('x', CODE_SIZE)
-    panel_w = max(len(line) for line in code_lines) * char_width + 2 * CODE_PAD
-    panel_h = len(code_lines) * CODE_LINE + 2 * CODE_PAD
-    panel_x = WIDTH - panel_w
+    c = THEMES[theme]
+    lines = code_lines()
 
-    blocks = []
-    for title, text, first, last in POINTS:
-        title_lines = SANS_BOLD.wrap(title, TITLE_SIZE, LEFT_WIDTH)
-        text_lines = SANS.wrap(text, TEXT_SIZE, LEFT_WIDTH)
-        blocks.append((title_lines, text_lines, first, last, (len(title_lines) + len(text_lines)) * TEXT_LINE))
-    # center the stack of points on the span of their target lines
-    stack_h = sum(b[4] for b in blocks) + (len(blocks) - 1) * POINT_GAP
-    target_mid = CODE_PAD + (blocks[0][2] + blocks[-1][3] + 1) * CODE_LINE / 2
-    panel_y = max(0.0, stack_h / 2 - target_mid)
-    y = panel_y + target_mid - stack_h / 2
-    tops = []
-    for block in blocks:
-        tops.append(y)
-        y += block[4] + POINT_GAP
-    height = max(panel_y + panel_h, y - POINT_GAP) + 4
+    # code card on the right
+    card_x = PAD + LEFT_W + GAP
+    card_w = W - PAD - card_x
+    code_x = card_x + GUTTER
+    card_h = HEADER_H + CODE_TOP + len(lines) * CODE_LINE + CODE_TOP
+    longest = max(sum(len(p) for p, _ in ln) for ln in lines)
+    assert GUTTER + longest * CODE_CHAR + 16 <= card_w, 'code does not fit the card'
+
+
+    # points on the left, centered on the card
+    text_x = PAD + CHIP + CHIP_GAP
+    text_w = LEFT_W - CHIP - CHIP_GAP
+    blocks = [(ARIAL_BOLD.wrap(t, TITLE_SIZE, text_w), ARIAL.wrap(b, TEXT_SIZE, text_w)) for t, b, _, _ in POINTS]
+    heights = [len(t) * TITLE_LINE + 4 + len(b) * TEXT_LINE for t, b in blocks]
+    points_h = sum(heights) + POINT_GAP * (len(blocks) - 1)
+    content_h = max(card_h, points_h)
+    h = PAD + content_h + PAD
+    y = PAD + (content_h - points_h) / 2
+    card_y = PAD + (content_h - card_h) / 2
 
     def line_top(i: int) -> float:
-        return panel_y + CODE_PAD + i * CODE_LINE
+        return card_y + HEADER_H + CODE_TOP + i * CODE_LINE
 
-    canvas.body.append(
-        f'<rect x="{panel_x:.2f}" y="{panel_y:.2f}" width="{panel_w:.2f}" height="{panel_h:.2f}" rx="6" '
-        f'fill="{colors["code_bg"]}"/>'
+    out = [
+        f'<rect x="0.5" y="0.5" width="{W - 1}" height="{h - 1}" rx="12" fill="{c["bg"]}" stroke="{c["border"]}"/>',
+        f'<rect x="{card_x + 0.5}" y="{card_y + 0.5}" width="{card_w - 1}" height="{card_h - 1}" rx="10" '
+        f'fill="{c["card"]}" stroke="{c["border"]}"/>',
+        # header: muted band with rounded top corners, then a rule
+        f'<path d="M{card_x + 1} {card_y + HEADER_H}V{card_y + 11}a10 10 0 0 1 10 -10h{card_w - 22}'
+        f'a10 10 0 0 1 10 10V{card_y + HEADER_H}z" fill="{c["muted"]}"/>',
+        f'<path d="M{card_x + 0.5} {card_y + HEADER_H + 0.5}h{card_w - 1}" stroke="{c["border"]}"/>',
+    ]
+    ix, iy = card_x + 16, card_y + 13
+    out.append(
+        f'<path d="M{ix} {iy}h6.5l4 4V{iy + 14}h-10.5z M{ix + 6.5} {iy}v4h4 M{ix + 3.5} {iy + 7}l-1.5 1.5 1.5 1.5 '
+        f'M{ix + 7} {iy + 7}l1.5 1.5-1.5 1.5" fill="none" stroke="{c["accent"]}" stroke-width="1.3" '
+        f'stroke-linejoin="round" stroke-linecap="round"/>'
     )
-    for k, (title_lines, text_lines, first, last, _) in enumerate(blocks):
-        indent = min(len(code_lines[i]) - len(code_lines[i].lstrip()) for i in range(first, last + 1))
-        longest = max(len(code_lines[i]) for i in range(first, last + 1))
-        hx0 = panel_x + CODE_PAD + indent * char_width - 5
-        hx1 = panel_x + CODE_PAD + longest * char_width + 5
-        hy0 = line_top(first) + 2
-        hy1 = line_top(last) + CODE_LINE - 2
-        canvas.body.append(
-            f'<rect x="{hx0:.2f}" y="{hy0:.2f}" width="{hx1 - hx0:.2f}" height="{hy1 - hy0:.2f}" rx="4" '
-            f'fill="{colors["accent"]}" fill-opacity="0.1" stroke="{colors["accent"]}" stroke-opacity="0.6"/>'
-        )
-        sx, sy = LEFT_WIDTH + 12, tops[k] + TEXT_LINE / 2
-        ex, ey = hx0 - 2, (hy0 + hy1) / 2
-        angle = math.atan2(ey - sy, ex - sx)
-        cos, sin = math.cos(angle), math.sin(angle)
-        # the line stops at the base of the arrowhead, 7px before the tip
-        bx, by = ex - 7 * cos, ey - 7 * sin
-        head = f'M{ex:.2f},{ey:.2f} L{bx + 4 * sin:.2f},{by - 4 * cos:.2f} L{bx - 4 * sin:.2f},{by + 4 * cos:.2f} z'
-        canvas.body.append(
-            f'<circle cx="{sx:.2f}" cy="{sy:.2f}" r="3" fill="{colors["accent"]}"/>'
-            f'<path d="M{sx:.2f},{sy:.2f} L{bx:.2f},{by:.2f}" stroke="{colors["accent"]}" stroke-width="1.5"/>'
-            f'<path d="{head}" fill="{colors["accent"]}"/>'
-        )
-        baseline = tops[k] + TEXT_LINE / 2 + TITLE_SIZE * 0.35
-        for line in title_lines:
-            canvas.text(SANS_BOLD, line, 0, baseline, TITLE_SIZE, colors['title'])
-            baseline += TEXT_LINE
-        for line in text_lines:
-            canvas.text(SANS, line, 0, baseline, TEXT_SIZE, colors['text'])
-            baseline += TEXT_LINE
+    out.append(text(card_x + 38, card_y + 25, 'app.py', 13, c['fg'], 600, MONO))
 
-    for i, line in enumerate(colored_tokens(colors)):
-        x = panel_x + CODE_PAD
-        baseline = line_top(i) + CODE_LINE / 2 + CODE_SIZE * 0.35
-        for part, color in line:
-            x = canvas.text(MONO, part, x, baseline, CODE_SIZE, color)
+    # each point's code: a tint across the card and its number in the gutter
+    for n, (_, _, first, last) in enumerate(POINTS, 1):
+        y0, y1 = line_top(first) + 1.5, line_top(last) + CODE_LINE - 1.5
+        out.append(f'<rect x="{card_x + 8}" y="{y0:.1f}" width="{card_w - 16}" height="{y1 - y0:.1f}" rx="5" '
+                   f'fill="{c["accent"]}" fill-opacity="{c["tint"]}"/>')
+        out.append(chip(card_x + 8 + GUTTER / 2 - 4, (y0 + y1) / 2, n, c))
 
-    title = 'What is Pixeltable: ' + '; '.join(f'{p[0]}: {p[1]}' for p in POINTS)
+    for i, ln in enumerate(lines):
+        spans = ''.join(f'<tspan fill="{c["code"][k]}">{escape(p)}</tspan>' for p, k in ln)
+        out.append(f'<text x="{code_x}" y="{line_top(i) + CODE_LINE / 2 + 4.3:.1f}" font-family="{MONO}" '
+                   f'font-size="{CODE_SIZE}" xml:space="preserve">{spans}</text>')
+
+    for n, ((title_lines, body_lines), block_h) in enumerate(zip(blocks, heights), 1):
+        out.append(chip(PAD + CHIP / 2, y + TITLE_LINE / 2, n, c))
+        baseline = y + TITLE_LINE / 2 + 5
+        for t in title_lines:
+            out.append(text(text_x, baseline, escape(t), TITLE_SIZE, c['fg'], 600))
+            baseline += TITLE_LINE
+        baseline += 4
+        for b in body_lines:
+            out.append(text(text_x, baseline, escape(b), TEXT_SIZE, c['dim']))
+            baseline += TEXT_LINE
+        y += block_h + POINT_GAP
+
+    title = escape('What is Pixeltable: ' + '; '.join(f'{t}: {b}' for t, b, _, _ in POINTS))
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH:.0f}" height="{height:.0f}" '
-        f'viewBox="0 0 {WIDTH:.0f} {height:.0f}" role="img">\n<title>{title}</title>\n'
-        f'<defs>\n' + '\n'.join(canvas.defs.values()) + '\n</defs>\n' + '\n'.join(canvas.body) + '\n</svg>\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.0f}" height="{h:.0f}" viewBox="0 0 {W:.0f} {h:.0f}" '
+        f'role="img">\n<title>{title}</title>\n' + '\n'.join(out) + '\n</svg>\n'
     )
 
 
