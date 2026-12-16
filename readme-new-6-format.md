@@ -5,7 +5,7 @@
   <img alt="Pixeltable" src="https://raw.githubusercontent.com/pixeltable/pixeltable/main/docs/_hero/logo-light.svg" width="40%">
 </picture>
 
-# Pixeltable: a database and orchestration system for generative AI and ML
+# A database and orchestration system for multimodal AI
 
 [**Quickstart**](https://docs.pixeltable.com/overview/quick-start) ·
 [**Documentation**](https://docs.pixeltable.com/) ·
@@ -33,14 +33,14 @@ hosted service.
 [What can I do with Pixeltable](#what-can-i-do-with-pixeltable) ·
 [What is Pixeltable](#what-is-pixeltable) ·
 [What's included](#whats-included) ·
-[Gen AI application examples](#gen-ai-application-examples) ·
+[AI app examples](#ai-app-examples) ·
 [ML examples](#ml-examples) ·
 [When not to use Pixeltable](#when-not-to-use-pixeltable) ·
 [FAQ](#faq)
 
 ## What can I do with Pixeltable
 
-| Backends for generative AI apps | Dataset curation and evals for ML |
+| Backends for AI apps | Dataset curation and evals for ML |
 |---|---|
 | [chat with your videos and documents](https://docs.pixeltable.com/use-cases/multimodal-backend), [agents with tools and memory](https://docs.pixeltable.com/use-cases/agentic-workflows), AI image and video generation, structured data from PDFs and scans, each served over HTTP from one Python file | model and prompt evals with LLM judges, golden sets from production traces, synthetic fine-tuning data, [versioned training sets for PyTorch](https://docs.pixeltable.com/use-cases/media-processing) |
 
@@ -90,7 +90,7 @@ Built-in iterators cover [document chunking](https://docs.pixeltable.com/sdk/lat
 
 It does everything the Python SDK does, with class-based schemas too.
 
-## Gen AI application examples
+## AI app examples
 
 Each example is a serving backend for an application that handles media or complex orchestration logic. One Python
 file declares the tables, the custom logic and the HTTP service, and the CLI creates the tables in your database and
@@ -457,7 +457,7 @@ Complete source file: [image_app.py](https://github.com/pixeltable/pixeltable/bl
 and query, and calls from TypeScript. For larger applications, browse
 [complete apps](https://github.com/pierrebrunelle/awesome-pixeltable-apps).
 
-## Why Pixeltable for Gen AI applications
+## Why Pixeltable for AI apps
 
 ### A minimal stack to own
 
@@ -598,7 +598,7 @@ Complete source files:
 
 </details>
 
-## Why use Pixeltable for ML
+## Why Pixeltable for ML
 
 ### Automatic data lineage and observability
 
